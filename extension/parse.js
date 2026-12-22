@@ -13,15 +13,15 @@ const SRRParse = {
     return value >= 1 && value <= 5 ? value : 0;
   },
 
-  // "1,234", "(2.4K)", "1.234", "12,345 ratings", "1,00,000" -> number of reviews
+  // "1,234", "(2.4K)", "1.234", "12,345 ratings", "1,00,000", "1 234" -> number of reviews
   reviewCount(text) {
-    const match = String(text || "").match(/(\d[\d.,]*)\s*([km])?(?![a-z])/i);
+    const match = String(text || "").match(/(\d[\d.,]*(?:\s\d{3}(?!\d))*)\s*([km])?(?![a-z])/i);
     if (!match) return 0;
     if (match[2]) {
       const scale = match[2].toLowerCase() === "k" ? 1e3 : 1e6;
       return Math.round(parseFloat(match[1].replace(",", ".")) * scale);
     }
-    return parseInt(match[1].replace(/[.,]/g, ""), 10);
+    return parseInt(match[1].replace(/[.,\s]/g, ""), 10);
   },
 };
 

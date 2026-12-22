@@ -114,6 +114,7 @@ def rerank(body: RankRequest, request: Request):
             product_title=products[i].product_title,
             original_rank=products[i].original_rank,
             new_rank=rank,
+            # Movement among the submitted products, since callers may skip some ranks.
             rank_change=int(i) + 1 - rank,
             relevance_score=relevance[i],
             review_score=reviews[i],

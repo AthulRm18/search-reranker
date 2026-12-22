@@ -272,7 +272,8 @@ export default function App() {
       .then(([list, evaluation]) => {
         setQueries(list.queries)
         setReport(evaluation)
-        choose(list.start)
+        // Keep the visitor's own search if they typed one while this was loading.
+        if (!pending.current) choose(list.start)
       })
       .catch((e) => {
         if (e.name === "AbortError") return

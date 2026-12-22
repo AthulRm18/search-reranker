@@ -23,6 +23,8 @@ test("review count", () => {
   assert.equal(reviewCount("(1.2M)"), 1200000);
   assert.equal(reviewCount("1.234"), 1234);
   assert.equal(reviewCount("1,00,000"), 100000);
+  assert.equal(reviewCount("1 234"), 1234);
+  assert.equal(reviewCount("1\u00a0234\u202f567"), 1234567);
   assert.equal(reviewCount("87 ratings"), 87);
   assert.equal(reviewCount("no reviews"), 0);
 });

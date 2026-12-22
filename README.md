@@ -99,6 +99,15 @@ python -m scripts.build_demo
 python -m scripts.eval_live      # writes models/live_evaluation.json
 ```
 
+### Deploy
+
+The site deploys to Vercel from `main`. The API runs in a Hugging Face Docker Space:
+
+```bash
+python -c "from huggingface_hub import login; login()"   # once, with a write token
+python -m scripts.deploy_space
+```
+
 ## API
 
 | Endpoint | Purpose |
