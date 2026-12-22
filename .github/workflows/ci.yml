@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -27,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - run: docker build -t search-reranker .
       - run: docker run -d -p 8000:8000 search-reranker
       - run: curl --retry 30 --retry-delay 2 --retry-all-errors -fsS localhost:8000/health
