@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Search Re-Ranker",
-  "version": "1.1.0",
-  "description": "ML-powered search re-ranking with LambdaMART relevance and live review trust-risk signals",
+  "version": "2.0.0",
+  "description": "Re-orders Amazon search results by relevance, review confidence and fewer ads",
   "permissions": ["activeTab"],
   "host_permissions": [
     "https://www.amazon.com/*",
@@ -24,7 +24,7 @@
         "https://www.amazon.de/s*",
         "https://www.amazon.ca/s*"
       ],
-      "js": ["content.js"],
+      "js": ["parse.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

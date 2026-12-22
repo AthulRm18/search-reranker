@@ -1,6 +1,5 @@
 // ── Search Re-Ranker — Background Service Worker ──────────────────────────
 // Handles API calls to the local FastAPI backend on behalf of the content script.
-// Detail page fetching is done in the content script (same-origin + has DOMParser).
 
 const API_BASE = "http://localhost:8000";
 
@@ -30,13 +29,4 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  if (msg.type === "logStats") {
-    fetch(`${API_BASE}/stats/log`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(msg.payload),
-    }).catch(() => {}); // best-effort, don't block
-
-    return false;
-  }
 });
