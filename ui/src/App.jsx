@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowDown, ArrowUp, Loader2, Search, Shuffle } from "lucide-react"
+import { ArrowDown, ArrowUp, LoaderCircle, Shuffle } from "lucide-react"
 import "./App.css"
 
 const API_BASE =
   import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "https://atl5-rerank.hf.space")
 
 const LABELS = { E: "Exact", S: "Substitute", C: "Complement", I: "Irrelevant" }
+const TOP = 10
+// Row sizes in px. These match --row, --cut and --gutter in App.css on wide screens.
+const ROW = 54
+const CUT = 36
+const GUTTER = 128
 
 const number = (x) => x.toLocaleString("en-US")
+const percent = (x) => `${Math.round(x * 100)}%`
+const signed = (x) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(3)}`
+const rowTop = (rank) => (rank - 1) * ROW + (rank > TOP ? CUT : 0)
 
 async function getJson(path, signal) {
   const response = await fetch(`${API_BASE}${path}`, { signal })
@@ -15,130 +23,200 @@ async function getJson(path, signal) {
   return response.json()
 }
 
-function Logo({ size = 20 }) {
+function Mark() {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m3 16 4 4 4-4M7 20V4" stroke="var(--accent)" />
-      <path d="m21 8-4-4-4 4M17 4v16" stroke="var(--text-muted)" />
+    <svg width="24" height="24" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 23C16 23 16 9 28 9M4 9c12 0 12 14 24 14" />
     </svg>
   )
 }
 
-function RankChange({ value }) {
-  if (value === 0) return null
-  const up = value > 0
-  const Icon = up ? ArrowUp : ArrowDown
+function Move({ change }) {
+  if (change === 0) return <span className="move" />
+  const Icon = change > 0 ? ArrowUp : ArrowDown
+  const text = `${change > 0 ? "Up" : "Down"} ${Math.abs(change)}`
   return (
-    <span className={`rr-rank-change rr-rank-change--${up ? "up" : "down"}`} aria-label={`${up ? "Up" : "Down"} ${Math.abs(value)}`}>
-      <Icon size={10} strokeWidth={3} aria-hidden="true" />
-      {Math.abs(value)}
+    <span className={change > 0 ? "move move-up" : "move"} role="img" aria-label={text}>
+      <Icon size={13} strokeWidth={2.5} aria-hidden="true" />
+      {Math.abs(change)}
     </span>
   )
 }
 
-function ProductCard({ product, showChange }) {
+function Row({ product, after, active, onActive }) {
+  const { rank, rank_change: change, brand, title, label, product_id: id } = product
+  const showBrand = brand && !title.toLowerCase().includes(brand.toLowerCase())
+  const travel = after ? rowTop(rank + change) - rowTop(rank) : 0
   return (
-    <li className="rr-product">
-      <div className="rr-rank-col">
-        <span className="rr-rank-num">{product.rank}</span>
-        {showChange && <RankChange value={product.rank_change} />}
-      </div>
-      <div className="rr-product-detail">
-        <div className="rr-product-meta">
-          <span className="rr-product-brand">{product.brand || "No brand listed"}</span>
-          {product.label && (
-            <span className={`rr-label rr-label--${product.label}`}>{LABELS[product.label]}</span>
-          )}
-        </div>
-        <p className="rr-product-title">{product.title}</p>
-      </div>
+    <li
+      className={`row${rank === TOP + 1 ? " row-after-cut" : ""}${active === id ? " row-active" : ""}`}
+      style={after ? { "--travel": `${travel}px` } : undefined}
+      onMouseEnter={() => onActive(id)}
+      onMouseLeave={() => onActive(null)}
+    >
+      <span className="rank">{rank}</span>
+      {after && <Move change={change} />}
+      <span className="title" title={title}>
+        <span>
+          {showBrand && <b>{brand} </b>}
+          {title}
+        </span>
+      </span>
+      {label && (
+        <span className="label">
+          <span className={`swatch swatch-${label}`} aria-hidden="true" />
+          {LABELS[label]}
+        </span>
+      )}
     </li>
   )
 }
 
-function Column({ title, note, products, showChange }) {
+function Lines({ products, active }) {
+  const height = rowTop(products.length) + ROW
+  const middle = (rank) => rowTop(rank) + ROW / 2
+  // Grey lines first, so exact and irrelevant products stay visible on top.
+  const weight = { E: 2, I: 1 }
+  const ordered = [...products].sort((a, b) => (weight[a.label] ?? 0) - (weight[b.label] ?? 0))
   return (
-    <section className="rr-column">
-      <header className="rr-col-header">
-        <h2 className="rr-col-title">{title}</h2>
-        <span className="rr-col-note">{note}</span>
-      </header>
-      <ol className="rr-col-body">
-        {products.map((p) => (
-          <ProductCard key={p.product_id} product={p} showChange={showChange} />
-        ))}
-      </ol>
-    </section>
+    <svg className="lines" viewBox={`0 0 ${GUTTER} ${height}`} height={height} aria-hidden="true">
+      {ordered.map((p) => {
+        const from = middle(p.rank + p.rank_change)
+        const to = middle(p.rank)
+        return (
+          <path
+            key={p.product_id}
+            className={`line-${p.label}${active === p.product_id ? " line-active" : ""}`}
+            d={`M6 ${from}C${GUTTER / 2} ${from} ${GUTTER / 2} ${to} ${GUTTER - 6} ${to}`}
+          />
+        )
+      })}
+    </svg>
   )
 }
 
-function Metric({ label, value, sub }) {
+function Board({ result }) {
+  const [active, setActive] = useState(null)
+  const [side, setSide] = useState("after")
+  const count = result.after.length
   return (
-    <div className="rr-metric-tile">
-      <div className="rr-metric-label">{label}</div>
-      <div className="rr-metric-value">{value}</div>
-      <div className="rr-metric-sub">{sub}</div>
-    </div>
+    <>
+      <div className="switch" role="group" aria-label="Choose which order to show">
+        <button type="button" aria-pressed={side === "before"} onClick={() => setSide("before")}>Keyword order</button>
+        <button type="button" aria-pressed={side === "after"} onClick={() => setSide("after")}>Re-ranked order</button>
+      </div>
+      <div className={`board${active ? " board-focused" : ""}${result.judged ? "" : " board-plain"}`}>
+        <section className={`side-before${side === "before" ? "" : " side-hidden"}`}>
+          <h3>Keyword order <span>BM25</span></h3>
+          <ol className="rows">
+            {result.before.map((p) => <Row key={p.product_id} product={p} active={active} onActive={setActive} />)}
+          </ol>
+        </section>
+        <Lines products={result.after} active={active} />
+        <section className={`side-after${side === "after" ? "" : " side-hidden"}`}>
+          <h3>Re-ranked order <span>trained model</span></h3>
+          <ol className="rows">
+            {result.after.map((p) => <Row key={p.product_id} product={p} after active={active} onActive={setActive} />)}
+          </ol>
+        </section>
+        {count > TOP && (
+          <div className="cut" style={{ bottom: `calc(${count - TOP} * var(--row))` }}>
+            <span>{result.judged ? `The quality score counts only the ${TOP} above` : `Top ${TOP} above`}</span>
+          </div>
+        )}
+      </div>
+    </>
   )
 }
 
-function Metrics({ result }) {
+function Summary({ result }) {
+  const count = result.after.length
+  const time = `${count} products re-ranked in ${Math.round(result.latency_ms)} ms.`
+  if (!result.judged) {
+    return <p className="result-summary">{time} People have not labelled this search, so it has no quality score.</p>
+  }
   const change = result.ndcg_after - result.ndcg_before
+  const verb = Math.abs(change) < 0.0005 ? "stayed at" : change > 0 ? "rose from" : "fell from"
   return (
-    <div className="rr-metrics-strip">
-      {result.judged ? (
-        <>
-          <Metric label="BM25 NDCG@10" value={result.ndcg_before.toFixed(3)} sub="Keyword baseline" />
-          <Metric label="Re-ranked NDCG@10" value={result.ndcg_after.toFixed(3)} sub="Scored against human labels" />
-          <Metric label="Change" value={`${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(3)}`} sub="For this query only" />
-        </>
-      ) : (
-        <Metric label="Quality score" value="None" sub="Your own searches have no human labels" />
-      )}
-      <Metric label="Re-ranking time" value={`${Math.round(result.latency_ms)} ms`} sub={`${result.after.length} products, on CPU`} />
-    </div>
-  )
-}
-
-function Headline({ report }) {
-  const score = (name) => report.results[name]["ndcg@10"].toFixed(3)
-  const percent = (x) => `${Math.round(x * 100)}%`
-  const { better, worse } = report.final_vs_bm25
-  return (
-    <p className="rr-headline">
-      On {number(report.test_queries)} test queries, ranking quality rose from {score("BM25 (title)")} to{" "}
-      <strong>{score(report.final_model)}</strong> (NDCG@10). The model did better than keyword search on {percent(better)}{" "}
-      of queries and worse on {percent(worse)}.
+    <p className="result-summary">
+      Ranking quality {verb} {verb !== "stayed at" && `${result.ndcg_before.toFixed(3)} to `}
+      <strong>{result.ndcg_after.toFixed(3)}</strong>, where 1 is a perfect top 10. {time}
     </p>
   )
 }
 
-function Benchmark({ report }) {
-  return (
-    <section className="rr-benchmark" aria-labelledby="benchmark-title">
-      <h2 id="benchmark-title">Results on the full test set</h2>
-      <p>
-        {report.benchmark}: {number(report.test_queries)} queries and {number(report.test_pairs)} human-labelled results, none used
-        for training. NDCG@10 measures how close the top 10 is to the best possible order, where 1 is perfect.
+function Result({ result, stale }) {
+  if (result.after.length === 0) {
+    return (
+      <p className="notice">
+        No products match “{result.query}”. The demo catalogue is small and mostly electronics. Try “usb c charger”.
       </p>
-      <div className="rr-table-wrap">
+    )
+  }
+  return (
+    <section className={stale ? "result result-stale" : "result"}>
+      <h2>{result.query}</h2>
+      <Summary result={result} />
+      {result.judged && (
+        <ul className="legend" aria-label="What people said about each product">
+          <li><span className="swatch swatch-E" /> Exact match</li>
+          <li><span className="swatch" /> Substitute or complement</li>
+          <li><span className="swatch swatch-I" /> Irrelevant</li>
+        </ul>
+      )}
+      <Board key={result.key} result={result} />
+    </section>
+  )
+}
+
+function Gain({ value, low, span }) {
+  const at = (x) => `${((x - low) / span) * 100}%`
+  return (
+    <div className="gain" aria-hidden="true">
+      <span className="gain-zero" style={{ left: at(0) }} />
+      {value !== 0 && (
+        <span
+          className={value < 0 ? "gain-bar gain-bar-loss" : "gain-bar"}
+          style={{ left: at(Math.min(0, value)), width: `${(Math.abs(value) / span) * 100}%` }}
+        />
+      )}
+    </div>
+  )
+}
+
+function Benchmark({ report }) {
+  const rows = Object.entries(report.results)
+  const gains = rows.map(([, row]) => row.vs_bm25[0])
+  const low = Math.min(...gains)
+  const span = Math.max(...gains) - low
+  return (
+    <section className="benchmark" aria-labelledby="benchmark">
+      <h2 id="benchmark">Every method, same {number(report.test_queries)} queries</h2>
+      <p>
+        Scores are NDCG@10 on the official Amazon ESCI test set for the US: {number(report.test_pairs)} results labelled by
+        people, none used for training.
+      </p>
+      <div className="table-scroll">
         <table>
           <thead>
             <tr>
               <th scope="col">Method</th>
-              <th scope="col">NDCG@10</th>
-              <th scope="col">Gain over BM25 (95% CI)</th>
+              <th scope="col" className="number">Score</th>
+              <th scope="col" className="number">Against BM25</th>
+              <th scope="col" className="number">95% range</th>
+              <th scope="col"><span aria-hidden="true">Worse or better than BM25</span></th>
             </tr>
           </thead>
           <tbody>
-            {Object.entries(report.results).map(([name, row]) => {
-              const [mean, low, high] = row.vs_bm25
-              const signed = (x) => `${x < 0 ? "−" : "+"}${Math.abs(x).toFixed(3)}`
+            {rows.map(([name, row]) => {
+              const [mean, from, to] = row.vs_bm25
               return (
-                <tr key={name} className={name === report.final_model ? "rr-final" : undefined}>
+                <tr key={name} className={name === report.final_model ? "final" : undefined}>
                   <th scope="row">{name}</th>
-                  <td>{row["ndcg@10"].toFixed(3)}</td>
-                  <td>{mean === 0 ? "Baseline" : `${signed(mean)} (${signed(low)} to ${signed(high)})`}</td>
+                  <td className="number">{row["ndcg@10"].toFixed(3)}</td>
+                  <td className="number">{mean === 0 ? "baseline" : signed(mean)}</td>
+                  <td className="number">{mean === 0 ? "" : `${signed(from)} to ${signed(to)}`}</td>
+                  <td className="gain-cell"><Gain value={mean} low={low} span={span} /></td>
                 </tr>
               )
             })}
@@ -156,8 +234,10 @@ export default function App() {
   const [text, setText] = useState("")
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [slow, setSlow] = useState(false)
   const [error, setError] = useState(null)
   const pending = useRef(null)
+  const runs = useRef(0)
 
   const compare = useCallback(async (params) => {
     pending.current?.abort()
@@ -166,11 +246,13 @@ export default function App() {
     setLoading(true)
     setError(null)
     try {
-      setResult(await getJson(`/compare?${new URLSearchParams(params)}`, controller.signal))
+      const data = await getJson(`/compare?${new URLSearchParams(params)}`, controller.signal)
+      runs.current += 1
+      setResult({ ...data, key: runs.current })
     } catch (e) {
       if (e.name === "AbortError") return
       setResult(null)
-      setError("Could not reach the ranking API. Please try again in a moment.")
+      setError("The ranking server did not answer. Wait a moment, then try again.")
     }
     if (pending.current === controller) setLoading(false)
   }, [])
@@ -194,11 +276,20 @@ export default function App() {
       })
       .catch((e) => {
         if (e.name === "AbortError") return
-        setError("Could not reach the ranking API. It may be waking up, so try reloading in a minute.")
+        setError("The ranking server did not answer. It may be starting up, so reload in a minute.")
         setLoading(false)
       })
     return () => controller.abort()
   }, [choose])
+
+  useEffect(() => {
+    if (!loading) return
+    const timer = setTimeout(() => setSlow(true), 5000)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [loading])
 
   const submit = (event) => {
     event.preventDefault()
@@ -207,79 +298,65 @@ export default function App() {
     compare({ q: text.trim() })
   }
 
-  const surprise = () => choose(queries[Math.floor(Math.random() * queries.length)].query_id)
+  const random = () => choose(queries[Math.floor(Math.random() * queries.length)].query_id)
 
   return (
     <>
-      <header className="rr-header">
-        <div className="rr-header-inner">
-          <Logo />
-          <span className="rr-brand">ReRank</span>
-          <a className="rr-header-link" href="https://github.com/AthulRm18/search-reranker">Source code</a>
+      <header className="band">
+        <div className="wrap">
+          <div className="band-top">
+            <Mark /> ReRank
+            <a href="https://github.com/AthulRm18/search-reranker">Source code</a>
+          </div>
+          <h1>Watch search results change places</h1>
+          <p className="band-intro">
+            Keyword search finds products that share your words. This model re-orders them by how well they match what you
+            asked for.
+          </p>
+          {report && (
+            <p className="band-proof">
+              Across {number(report.test_queries)} test queries it beat keyword search on{" "}
+              {percent(report.final_vs_bm25.better)} and did worse on {percent(report.final_vs_bm25.worse)}.
+            </p>
+          )}
+          <div className="controls">
+            <div className="control">
+              <label htmlFor="query">Pick a search that people have labelled</label>
+              <select id="query" className="field" value={selected} onChange={(e) => choose(e.target.value)} disabled={!queries.length}>
+                <option value="" disabled>Choose a search</option>
+                {queries.map((q) => <option key={q.query_id} value={q.query_id}>{q.query}</option>)}
+              </select>
+              <button type="button" className="button" onClick={random} disabled={!queries.length}>
+                <Shuffle size={16} aria-hidden="true" /> Random
+              </button>
+            </div>
+            <form className="control" onSubmit={submit}>
+              <label htmlFor="own">Or type your own</label>
+              <input id="own" className="field" value={text} maxLength={300} onChange={(e) => setText(e.target.value)} placeholder="wireless headphones" />
+              <button type="submit" className="button button-main">Search</button>
+            </form>
+          </div>
         </div>
       </header>
 
-      <main className="rr-main">
-        <h1>Product search, re-ranked</h1>
-        <p className="rr-intro">
-          Keyword search finds products that share words with your query. This model re-orders them by how well they match
-          what you asked for. Pick a test query to see both orders next to labels written by people.
-        </p>
-        {report && <Headline report={report} />}
-
-        <div className="rr-controls">
-          <label className="rr-field">
-            <span>Test query with human labels</span>
-            <select className="rr-input" value={selected} onChange={(e) => choose(e.target.value)} disabled={!queries.length}>
-              <option value="" disabled>Choose a query</option>
-              {queries.map((q) => (
-                <option key={q.query_id} value={q.query_id}>{q.query}</option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="rr-btn rr-btn--secondary" onClick={surprise} disabled={!queries.length}>
-            <Shuffle size={14} aria-hidden="true" /> Random
-          </button>
-          <form className="rr-search" onSubmit={submit}>
-            <label className="rr-field">
-              <span>Or try your own search</span>
-              <input className="rr-input" value={text} maxLength={300} onChange={(e) => setText(e.target.value)} placeholder="wireless headphones" />
-            </label>
-            <button type="submit" className="rr-btn rr-btn--primary" disabled={!text.trim()}>
-              <Search size={14} aria-hidden="true" /> Search
-            </button>
-          </form>
-        </div>
-
-        {error && <div className="rr-error" role="alert">{error}</div>}
-        <div className="rr-status" role="status">
-          {loading && (
-            <>
-              <Loader2 size={14} className="rr-spin" aria-hidden="true" /> Ranking products…
-            </>
+      <main className="wrap">
+        <div role="status">
+          {loading && (!result || slow) && (
+            <p className="notice">
+              <LoaderCircle size={18} className="spin" aria-hidden="true" />
+              {slow ? "Still working. The free server sleeps when idle and can take a minute to wake." : "Ranking products"}
+            </p>
           )}
         </div>
-
-        {result && (
-          <div className={loading ? "rr-results rr-results--stale" : "rr-results"}>
-            {result.after.length === 0 ? (
-              <p className="rr-empty">
-                No products match “{result.query}”. The demo has a small catalogue, mostly electronics, so try something like
-                “usb c charger”.
-              </p>
-            ) : (
-              <>
-                <Metrics result={result} />
-                <div className="rr-results-grid">
-                  <Column title="Before: BM25" note="Keyword match" products={result.before} />
-                  <Column title="After: re-ranked" note="Trained model" products={result.after} showChange />
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
+        {error && <p className="notice notice-error" role="alert">{error}</p>}
+        {result && <Result result={result} stale={loading} />}
         {report && <Benchmark report={report} />}
+        <footer className="foot">
+          <p>
+            Products and labels come from Amazon’s public Shopping Queries Dataset. This is an independent project, not
+            connected to Amazon.
+          </p>
+        </footer>
       </main>
     </>
   )
