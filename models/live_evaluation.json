@@ -1,0 +1,16 @@
+{
+  "queries": 300,
+  "threads": 4,
+  "median_products_per_query": 16.0,
+  "latency_ms": {
+    "p50": 235.7,
+    "p95": 525.3
+  },
+  "ndcg@10_full_product": 0.7374,
+  "ndcg@10_title_and_brand_only": 0.7332,
+  "drop_with_95_ci": [
+    -0.0041,
+    -0.017,
+    0.0093
+  ]
+}

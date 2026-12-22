@@ -95,12 +95,8 @@
       <div class="srr-pipeline-inner">
         <div class="srr-pipeline-title">Optimizing Search Results...</div>
         <div class="srr-pipeline-steps">
-          <div class="srr-step" id="srr-step-0"><span class="srr-step-dot"></span>Scraping</div>
-          <div class="srr-step" id="srr-step-1"><span class="srr-step-dot"></span>Details</div>
-          <div class="srr-step" id="srr-step-2"><span class="srr-step-dot"></span>Features</div>
-          <div class="srr-step" id="srr-step-3"><span class="srr-step-dot"></span>LambdaMART</div>
-          <div class="srr-step" id="srr-step-4"><span class="srr-step-dot"></span>Trust</div>
-          <div class="srr-step" id="srr-step-5"><span class="srr-step-dot"></span>Re-Rank</div>
+          <div class="srr-step" id="srr-step-0"><span class="srr-step-dot"></span>Reading page</div>
+          <div class="srr-step" id="srr-step-1"><span class="srr-step-dot"></span>Ranking</div>
         </div>
       </div>
     `;
@@ -108,7 +104,7 @@
   }
 
   function setPipelineStep(i) {
-    for (let j = 0; j <= 5; j++) {
+    for (let j = 0; j <= 1; j++) {
       const el = document.getElementById(`srr-step-${j}`);
       if (!el) continue;
       el.classList.remove("srr-step-active", "srr-step-done");
@@ -145,19 +141,15 @@
         <div class="srr-metrics-grid">
           <div class="srr-metric">
             <span class="srr-metric-label">Products Analyzed</span>
-            <span class="srr-metric-value">${m.total_products || m.results.length}</span>
+            <span class="srr-metric-value">${m.results.length}</span>
           </div>
           <div class="srr-metric srr-metric-highlight">
-            <span class="srr-metric-label">Sponsored Demoted</span>
-            <span class="srr-metric-value">${m.sponsored_demoted ?? m.sponsored_found ?? '—'}</span>
+            <span class="srr-metric-label">Ads in top 5</span>
+            <span class="srr-metric-value">${m.sponsored_in_top5_before} → ${m.sponsored_in_top5_after}</span>
           </div>
           <div class="srr-metric">
-            <span class="srr-metric-label">Low Trust Demoted</span>
-            <span class="srr-metric-value">${m.low_trust_demoted ?? '—'}</span>
-          </div>
-          <div class="srr-metric srr-metric-highlight">
-            <span class="srr-metric-label">Avg Trust (Top 5)</span>
-            <span class="srr-metric-value">${m.avg_trust_top5 ? (m.avg_trust_top5 * 100).toFixed(0) + '%' : '—'}</span>
+            <span class="srr-metric-label">Ranking time</span>
+            <span class="srr-metric-value">${Math.round(m.latency_ms)} ms</span>
           </div>
         </div>
         <button id="srr-restore-btn">Restore Original</button>
@@ -333,10 +325,8 @@
 
       // ── Sponsored ──
       let sponsored = false;
-      const topText = card.textContent.slice(0, 400).toLowerCase();
       if (
-        /\bsponsored\b/i.test(topText) ||
-        topText.includes("प्रायोजित") ||
+        Array.from(card.querySelectorAll("span, a")).some((el) => SRRParse.isAdLabel(el.textContent)) ||
         card.querySelector(".puis-label-popover-default") ||
         card.querySelector(".s-label-popover-default") ||
         card.querySelector('[data-component-type="sp-sponsored-result"]')
@@ -349,13 +339,11 @@
       let cardReviewCount = 0;
       const ratingIcon = card.querySelector('.a-icon-alt, [data-cy="reviews-block"] .a-icon-alt');
       if (ratingIcon) {
-        const rm = ratingIcon.textContent.match(/([\d.]+)\s*out\s*of/i);
-        if (rm) cardRating = parseFloat(rm[1]);
+        cardRating = SRRParse.rating(ratingIcon.textContent);
       }
       const reviewLink = card.querySelector('.a-size-base.s-underline-text, [data-cy="reviews-block"] .a-size-base, a[href*="customerReviews"]');
       if (reviewLink) {
-        const cm = reviewLink.textContent.replace(/[,.\s]/g, '').match(/(\d+)/);
-        if (cm) cardReviewCount = parseInt(cm[1]);
+        cardReviewCount = SRRParse.reviewCount(reviewLink.textContent);
       }
 
       // ── URL ──
@@ -366,131 +354,13 @@
         asin, title, brand, sponsored, url,
         original_rank: index + 1,
         element: card,
-        description: "", bullets: "", color: "",
-        // Live review data — initial from card, enriched by fetchSingleDetail
-        rating: cardRating, review_count: cardReviewCount, rating_distribution: [],
-        review_samples: [], verified_count: 0,
+        rating: cardRating, review_count: cardReviewCount,
       });
     });
 
     LOG(`Scraped ${products.length} products (${products.filter((p) => p.sponsored).length} sponsored)`);
     products.slice(0, 3).forEach((p) => LOG(`  Sample: [${p.asin}] "${p.title.slice(0, 60)}..." spons=${p.sponsored}`));
     return products;
-  }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  //  DETAIL FETCHER
-  // ══════════════════════════════════════════════════════════════════════════
-
-  async function fetchProductDetails(products) {
-    const toFetch = products.slice(0, 12);
-    for (let i = 0; i < toFetch.length; i += 3) {
-      const batch = toFetch.slice(i, i + 3);
-      await Promise.all(batch.map((p) => fetchSingleDetail(p)));
-    }
-    LOG(`Fetched details for ${Math.min(toFetch.length, products.length)} products`);
-  }
-
-  async function fetchSingleDetail(product) {
-    try {
-      const resp = await fetch(product.url, { credentials: "same-origin" });
-      if (!resp.ok) return;
-      const html = await resp.text();
-      const doc = new DOMParser().parseFromString(html, "text/html");
-
-      // ── Description ──
-      for (const sel of ["#productDescription p", "#productDescription", "#productDescription_feature_div p", "#aplus_feature_div"]) {
-        const el = doc.querySelector(sel);
-        if (el && el.textContent.trim().length > 20) {
-          product.description = el.textContent.trim().slice(0, 500);
-          break;
-        }
-      }
-
-      // ── Bullets ──
-      for (const sel of ["#feature-bullets ul li span.a-list-item", "#feature-bullets ul li", ".a-unordered-list .a-list-item"]) {
-        const els = doc.querySelectorAll(sel);
-        if (els.length) {
-          product.bullets = Array.from(els).map((e) => e.textContent.trim()).filter((t) => t.length > 5 && t.length < 500).slice(0, 10).join(" | ").slice(0, 500);
-          if (product.bullets.length > 20) break;
-        }
-      }
-
-      // ── Color ──
-      for (const row of doc.querySelectorAll("#productOverview_feature_div tr, #detailBullets_feature_div li, #poExpander tr, .prodDetTable tr")) {
-        const text = row.textContent.toLowerCase();
-        if (text.includes("color") || text.includes("colour")) {
-          const cells = row.querySelectorAll("td span, td, span");
-          if (cells.length >= 2) { product.color = cells[cells.length - 1].textContent.trim().slice(0, 50); break; }
-        }
-      }
-
-      // ══════════════════════════════════════════════════════════════════════
-      //  LIVE REVIEW DATA — scraped from the actual product page
-      // ══════════════════════════════════════════════════════════════════════
-
-      // ── Overall Rating ──
-      const ratingEl = doc.querySelector('#acrPopover span.a-icon-alt, .a-icon-alt, #averageCustomerReviews span.a-icon-alt');
-      if (ratingEl) {
-        const ratingMatch = ratingEl.textContent.match(/([\d.]+)\s*out\s*of\s*5/i);
-        if (ratingMatch) product.rating = parseFloat(ratingMatch[1]);
-      }
-
-      // ── Review Count ──
-      const countEl = doc.querySelector('#acrCustomerReviewText, #acrCustomerReviewLink span, [data-hook="total-review-count"]');
-      if (countEl) {
-        const countMatch = countEl.textContent.replace(/,/g, '').match(/([\d]+)/);
-        if (countMatch) product.review_count = parseInt(countMatch[1]);
-      }
-
-      // ── Rating Distribution (star histogram) ──
-      // Amazon shows a histogram table with percentages for each star level
-      const histRows = doc.querySelectorAll('#histogramTable tr, table.a-histogram-row tr, .cr-widget-Histogram tr');
-      if (histRows.length >= 5) {
-        const dist = [0, 0, 0, 0, 0]; // 1-star to 5-star
-        histRows.forEach((row, i) => {
-          if (i >= 5) return;
-          const pctEl = row.querySelector('.a-text-right a, td:last-child .a-size-base, .a-nowrap');
-          if (pctEl) {
-            const pctMatch = pctEl.textContent.match(/([\d]+)%/);
-            if (pctMatch) dist[4 - i] = parseInt(pctMatch[1]); // Amazon shows 5-star first
-          }
-        });
-        if (dist.some(d => d > 0)) product.rating_distribution = dist;
-      }
-
-      // ── Sample Reviews ──
-      const reviewEls = doc.querySelectorAll('[data-hook="review-body"] span, .review-text-content span, .cr-original-review-content');
-      const samples = [];
-      const verifiedCount = { count: 0 };
-      
-      // Also check for verified purchase badges near each review
-      const reviewCards = doc.querySelectorAll('[data-hook="review"], .review, .a-section.review');
-      reviewCards.forEach((card, i) => {
-        if (i >= 8) return; // max 8 reviews
-        
-        // Review text
-        const textEl = card.querySelector('[data-hook="review-body"] span, .review-text-content span');
-        if (textEl) {
-          const text = textEl.textContent.trim().slice(0, 300);
-          if (text.length > 10) samples.push(text);
-        }
-        
-        // Verified purchase check
-        const verifiedEl = card.querySelector('.avp-badge, [data-hook="avp-badge"], .a-color-state');
-        if (verifiedEl && verifiedEl.textContent.toLowerCase().includes('verified')) {
-          verifiedCount.count++;
-        }
-      });
-      
-      if (samples.length > 0) product.review_samples = samples;
-      product.verified_count = verifiedCount.count;
-
-      LOG(`Details for ${product.asin}: rating=${product.rating}, reviews=${product.review_count}, dist=${JSON.stringify(product.rating_distribution)}, samples=${samples.length}, verified=${verifiedCount.count}`);
-
-    } catch (err) {
-      LOG(`Detail fetch failed for ${product.asin}: ${err.message}`);
-    }
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -504,18 +374,11 @@
       products: products.map((p) => ({
         product_id: p.asin,
         product_title: p.title,
-        product_description: p.description,
-        product_bullet_point: p.bullets,
         product_brand: p.brand,
-        product_color: p.color,
         original_rank: p.original_rank,
         sponsored: p.sponsored,
-        // Live review data for real-time trust scoring
-        rating: p.rating || 0,
-        review_count: p.review_count || 0,
-        rating_distribution: p.rating_distribution || [],
-        review_samples: p.review_samples || [],
-        verified_count: p.verified_count || 0,
+        rating: p.rating,
+        review_count: p.review_count,
       })),
     };
 
@@ -597,7 +460,7 @@
       </div>
       <div class="srr-badge-scores">
         <div class="srr-score-row"><div class="srr-score-bar"><div class="srr-score-fill srr-score-rel" style="width:${(result.relevance_score * 100).toFixed(0)}%"></div></div><span>Relevance</span></div>
-        <div class="srr-score-row"><div class="srr-score-bar"><div class="srr-score-fill srr-score-trust" style="width:${(result.trust_score * 100).toFixed(0)}%"></div></div><span>Trust</span></div>
+        <div class="srr-score-row"><div class="srr-score-bar"><div class="srr-score-fill srr-score-trust" style="width:${(result.review_score * 100).toFixed(0)}%"></div></div><span>Reviews</span></div>
       </div>
     `;
     element.style.position = "relative";
@@ -652,7 +515,6 @@
     showPipeline();
     try {
       setPipelineStep(0);
-      await sleep(200);
       const products = scrapeProducts();
 
       if (products.length === 0) {
@@ -675,38 +537,12 @@
       }
 
       setPipelineStep(1);
-      await fetchProductDetails(products);
-      await sleep(200);
-
-      setPipelineStep(2); await sleep(300);
-      setPipelineStep(3); await sleep(300);
-      setPipelineStep(4);
-
       const apiResult = await callRerankAPI(products, query);
-      await sleep(200);
-
-      setPipelineStep(5); await sleep(300);
 
       lastMetrics = apiResult;
       reorderDOM(products, apiResult);
       removePipeline();
       showMetrics(apiResult);
-
-      // Log stats for aggregation (for presentation numbers)
-      try {
-        chrome.runtime.sendMessage({
-          type: "logStats",
-          payload: {
-            query: query,
-            product_count: products.length,
-            sponsored_found: apiResult.sponsored_found || 0,
-            sponsored_demoted: apiResult.sponsored_demoted || 0,
-            low_trust_demoted: apiResult.low_trust_demoted || 0,
-            avg_trust_before: apiResult.avg_trust_bottom5 || 0,
-            avg_trust_after: apiResult.avg_trust_top5 || 0,
-          }
-        });
-      } catch (_) { /* stats logging is best-effort */ }
 
     } catch (err) {
       removePipeline();
@@ -715,7 +551,6 @@
     }
   }
 
-  function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
   // ══════════════════════════════════════════════════════════════════════════
   //  BOOT

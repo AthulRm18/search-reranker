@@ -7,3 +7,6 @@ __pycache__/
 .env
 *.zip
 get-pip.py
+models/onnx/
+.pytest_cache/
+.ruff_cache/
